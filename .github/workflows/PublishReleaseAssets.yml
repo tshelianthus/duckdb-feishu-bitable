@@ -1,0 +1,74 @@
+name: Publish Release Assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Workflow run ID containing extension artifacts"
+        required: true
+        type: string
+      release_tag:
+        description: "Target GitHub Release tag (created as prerelease if missing)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark newly created release as prerelease"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download extension artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          mkdir -p artifacts_raw release_assets
+          gh run download "$RUN_ID" --repo "${{ github.repository }}" -D artifacts_raw
+
+      - name: Package platform archives
+        run: |
+          shopt -s nullglob
+          for dir in artifacts_raw/feishu_bitable-*; do
+            base="$(basename "$dir")"
+            ext_file="$(find "$dir" -maxdepth 3 -name 'feishu_bitable.duckdb_extension' | head -n 1)"
+            if [ -z "$ext_file" ]; then
+              echo "No feishu_bitable.duckdb_extension found in $base, skipping"
+              continue
+            fi
+            arch="${base#feishu_bitable-*-extension-}"
+            ver="${base#feishu_bitable-}"
+            ver="${ver%-extension-*}"
+            pkg="feishu_bitable-${ver}-${arch}.zip"
+            stage="stage_${arch}"
+            mkdir -p "$stage"
+            cp "$ext_file" "$stage/feishu_bitable.duckdb_extension"
+            (cd "$stage" && zip -q "../release_assets/$pkg" feishu_bitable.duckdb_extension)
+            rm -rf "$stage"
+            echo "Packaged release_assets/$pkg"
+          done
+          ls -lh release_assets/
+
+      - name: Ensure release exists and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            flags=()
+            if [ "$PRERELEASE" = "true" ]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$TAG" --repo "${{ github.repository }}" "${flags[@]}" \
+              --title "feishu_bitable $TAG" \
+              --notes "Prebuilt extension binaries from workflow run ${{ inputs.run_id }}."
+          fi
+          gh release upload "$TAG" release_assets/*.zip --repo "${{ github.repository }}" --clobber
