@@ -31,8 +31,10 @@ test/python/__pycache__/
 # Agent 运行时临时目录
 .reasonix/
 
-# 本地文档
-/docs/
+# 本地文档（仅放行社区发布所需的描述符与发布清单）
+/docs/*
+!/docs/community/
+!/docs/RELEASE_CHECKLIST.md
 /todolist.md
 /.product-dev/
 
