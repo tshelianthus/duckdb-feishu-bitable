@@ -9,7 +9,7 @@
 > **执行角色**：🤖 = agent 或 CI 可自动完成；👤 = 必须人工执行（git 写操作、GitHub 网页操作、真实凭据）。
 >
 > 最近一次编排盘点：2026-10-07（范围 B「可用但不发布」目标验收通过）。
-> 最近一次状态回写：2026-10-25（D-2b 复跑全绿；D-1b 匿名 release 构建与测试通过。未打 tag，未提交社区收录）。
+> 最近一次状态回写：2026-12-16（`main` 已升级至 DuckDB `v2.0.0` / `v2.0-cyanoptera`；已打 `v0.1.0` tag 与 GitHub Release，`docs/community/description.yml` 与 `docs/RELEASE_CHECKLIST.md` 已就绪，待合入 `main` 后提交社区收录 PR）。
 
 ---
 
@@ -24,8 +24,8 @@
 | Phase 4 下推与高级类型 | ✅ 完成 | |
 | Phase 5 健壮性与安全 | ✅ 完成（含 B-2） | B-2 Release RSS 常数内存已于 2026-10-07 验收；见 `docs/FEISHU_TEST_AGENT_PROMPT.md` §十一 |
 | **在线测试层** | ✅ 完成 | F-1/F-2/F-3/F-4/G-4 均已完成；读侧在线回归在模式 A 下真实跑通（非 skip） |
-| **凭据卫生** | 🔴 **自建应用 ID 仍在 git 历史中** | 2026-10-13 只读审计复核：仅 `cli_a965…`，7 commit；工作区净；G-2 方案已就绪，状态 `WAITING_USER_CONFIRM_G2_COMMANDS`；**未执行重写/未转公开** |
-| Phase 6 社区发布 | ⏸️ **仓库已公开，收录未做** | D-0 / D-0a ✅（2026-10-25）；**禁止** D-4/D-5/D-6/D-7 与社区收录 PR |
+| **凭据卫生** | ✅ 已净 | 公开新库历史无遗留真实 `app_id`（93bd6b4），无需历史重写；`scripts/check_no_secrets.sh` 通过 |
+| Phase 6 社区发布 | 🔄 **v0.1.0 已发布，待合入 D-5 并提社区 PR** | D-0/D-0a/D-1b/D-2/D-2a/D-2b/D-3/D-4 ✅；`v0.1.0` GitHub Release 已创建；D-5 已回填 `repo.ref`（待合入 `main`） |
 | Phase 7 回写（COPY） | ✅ 范围 B 可用；发布不做 | E-2~E-5 全系列 ✅；E-6.1/E-6.2 ✅；**E-6.3 本期禁止** |
 | **批次 H（对标 PG FDW 生态）** | ✅ H-1~H-4 完成 | 谓词 search 下推 + `record_id` 单条 GET + README 三段式；`ORDER BY` 仅文本/数字/日期下推（I-1/I-2） |
 | **批次 I（范围收口后的待验证项）** | ✅ I-1~I-5 完成 | `ORDER BY` 仅 TEXT/NUMBER/DATE_TIME 下推；关联/人员 `COPY` 写入已实现（I-5） |
@@ -657,9 +657,12 @@ D-1b **暂缓至 D-0 之后**（依赖匿名 clone）；D-2/`workflow_dispatch` 
 
 ---
 
-### D-4 👤 在 `main` 上打 tag `v0.1.0` 并推送
+### D-4 👤 在 `main` 上打 tag `v0.1.0` 并推送 —— **✅ 已完成（2026-12-16）**
 
 - **前置**：D-3。
+- **完成证据**：
+  - `v0.1.0` 指向 `main` 顶点 `82dc8a8081fd19e457b3c6d9462a6f8a45f251b2`（DuckDB `v2.0.0` / `v2.0-cyanoptera`）。
+  - 已推送 `origin/refs/tags/v0.1.0` 并创建 GitHub Release：`https://github.com/tshelianthus/duckdb-feishu-bitable/releases/tag/v0.1.0`。
 - **操作**：
 
   ```sh
@@ -688,7 +691,7 @@ D-1b **暂缓至 D-0 之后**（依赖匿名 clone）；D-2/`workflow_dispatch` 
 
 ---
 
-### D-5 👤 回填 `docs/community/description.yml` 的 `repo.ref`，单独 PR 合入 `main`
+### D-5 👤 回填 `docs/community/description.yml` 的 `repo.ref`，单独 PR 合入 `main` —— **🔄 已回填（待合入 `main`）**
 
 - **前置**：D-4a。
 - **操作**：把 `git rev-parse v0.1.0^{commit}` 的完整 40 位 SHA 填入 L28，替换
@@ -727,15 +730,14 @@ D-1b **暂缓至 D-0 之后**（依赖匿名 clone）；D-2/`workflow_dispatch` 
     （`cannot have multiple descriptors changed or packages with spaces in their names`）。
     因此该 PR **不得**顺带改 README / 加别的扩展 / 改任何其他文件。
   - 社区 CI 的 `prepare` job 用 `tj-actions/changed-files@v46` 识别改动的描述符，
-    再以 `duckdb_version: v1.5.5` + `ci_tools_version: v1.5-variegata` 构建 ——
-    与本项目 `.github/workflows/MainDistributionPipeline.yml` L23-24 的 pin **完全一致**，
-    不需要升级版本，这是一个有利的时间窗口。
+    再以 `duckdb_version: v2.0.0` + `ci_tools_version: v2.0-cyanoptera` 构建 ——
+    与本项目 `.github/workflows/MainDistributionPipeline.yml` 的 pin **完全一致**。
 - **DoD**：
   1. `git show --stat` 在该 PR 分支上只有 **1 个新增文件**，路径为 `extensions/feishu_bitable/description.yml`。
   2. 本地预检通过：
      ```sh
      cd <fork> && ALL_CHANGED_FILES=extensions/feishu_bitable/description.yml \
-       DUCKDB_VERSION=v1.5.5 DUCKDB_LATEST_STABLE=v1.5.5 python3 scripts/build.py && cat env.sh
+       DUCKDB_VERSION=v2.0.0 DUCKDB_LATEST_STABLE=v2.0.0 python3 scripts/build.py && cat env.sh
      ```
      —— 无异常退出，且 `env.sh` 中 `COMMUNITY_EXTENSION_REF` 为 D-5 的 40 位 SHA。
   3. 该 PR 上 `Community Extension Build` workflow 的 conclusion 为 `success`，
@@ -764,7 +766,7 @@ D-1b **暂缓至 D-0 之后**（依赖匿名 clone）；D-2/`workflow_dispatch` 
      `read_bitable`、`read_feishu_bitable`。
   3. `SELECT * FROM duckdb_extensions() WHERE extension_name='feishu_bitable'` 的
      `install_mode` 为 `REPOSITORY`（而非 `UNSIGNED` / 本地路径），证明装的确实是社区仓库的产物。
-  4. 该 DuckDB 版本为 v1.5.5（与社区构建的 stable 一致）。
+  4. 该 DuckDB 版本为 v2.0.0（与社区构建的 stable 一致）。
 
 ---
 

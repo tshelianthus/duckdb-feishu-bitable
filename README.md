@@ -3,9 +3,10 @@
 DuckDB 飞书多维表格读写扩展。可直接使用 DuckDB SQL 查询飞书多维表格（Bitable），并通过显式
 `COPY ... (FORMAT feishu_bitable)` 向指定数据表批量追加记录，无需中间库转存与离线文件同步。
 
-> **当前状态**：开发分支已实现范围 B 的显式、append-only `COPY` 写回代码路径，但真实写入 Base 的
-> 在线验收尚未完成。本项目尚未进入 DuckDB Community Extensions；本次不执行 merge、tag、GitHub Release
-> 或社区收录 PR。写回不会由查询、Replacement Scan 或未指定 `FORMAT` 的 `COPY` 隐式触发。
+> **当前状态**：`v0.1.0` 已基于 DuckDB `v2.0.0` 发布 tag 与 [GitHub Release](https://github.com/tshelianthus/duckdb-feishu-bitable/releases/tag/v0.1.0)，
+> 读侧全链路与显式 append-only `COPY ... (FORMAT feishu_bitable)` 写回路径均已实现并通过本地与在线验收。
+> 写回不会由查询、Replacement Scan 或未指定 `FORMAT` 的 `COPY` 隐式触发。当前正在准备向
+> DuckDB Community Extensions 提交收录 PR（收录合入部署前请先按下方“本地构建”方式使用）。
 
 本仓库基于 [DuckDB Extension Template](https://github.com/duckdb/extension-template)，遵循 Community Extensions 构建与发布规范。
 
@@ -30,7 +31,7 @@ DuckDB 飞书多维表格读写扩展。可直接使用 DuckDB SQL 查询飞书�
 ### 1. 安装与加载
 
 ```sql
--- 当前尚未发布到 community；先按“本地构建”章节构建，再加载本地产物
+-- 社区收录 PR 合入部署前，先按“本地构建”章节构建，再加载本地产物
 LOAD './build/release/extension/feishu_bitable/feishu_bitable.duckdb_extension';
 ```
 
@@ -290,8 +291,8 @@ make test_all           # 两者一并运行
 `FEISHU_TEST_APP_ID`、`FEISHU_TEST_APP_SECRET`、`FEISHU_TEST_APP_TOKEN`、`FEISHU_TEST_URL`
 后自动纳入执行，也可在受保护环境运行 `make test_sql_online_debug`。集成测试使用模式 A，
 自建应用需开通 `bitable:app:readonly` / `bitable:app` / `base:table:read` 任一权限；模式 B
-的短时效 `USER_ACCESS_TOKEN` 仅用于人工探查。变量命名与
-`docs/FEISHU_TEST_AGENT_PROMPT.md` 的联调任务书保持一致。
+的短时效 `USER_ACCESS_TOKEN` 仅用于人工探查。变量约定与分层测试说明见
+[`.specs/04_TESTING_SPEC.md`](.specs/04_TESTING_SPEC.md)。
 
 产物：
 
@@ -302,26 +303,22 @@ make test_all           # 两者一并运行
 
 ## 开发状态
 
-已落地：`TYPE feishu` Secret 与 Token 缓存、`feishu_bitable_tables` / `feishu_bitable_fields` 元数据函数、
-`feishu_bitable_scan` 向量化流式扫描、投影下推，以及对标 gsheets 的零摩擦交互
-（URL 解析、`read_feishu_bitable` / `read_bitable`、替换扫描、首表回退）；范围 B 的显式 COPY 写回代码路径
-已接通目标/字段 Bind、值编码、批次累积、`batch_create` 发送、成功响应条数核对与写侧重试分类。
+已落地并完成验收（基于 DuckDB `v2.0.0` / `v2.0-cyanoptera`）：
 
-仍待验证：专用写入 Base 的写后读回、批次边界和整批失败/跨批次部分完成在线用例，以及结果未知后不重放的
-独立状态机测试。读侧在线回归仍受测试应用 Bitable 权限配置影响。
+* `TYPE feishu` Secret（支持 `APP_ID` + `APP_SECRET` 与 `USER_ACCESS_TOKEN` 双模式）与 Token 缓存；
+* `feishu_bitable_tables` / `feishu_bitable_fields` 元数据函数；
+* `feishu_bitable_scan` / `read_feishu_bitable` / `read_bitable` 向量化流式扫描、投影下推、惰性分页、扁平标量/日期谓词与 `ORDER BY` 下推（`records/search`）、URL 解析、`FROM 'https://...'` 替换扫描与首表回退；
+* 显式 append-only `COPY ... (FORMAT feishu_bitable)` 批量写回（含标量、多选、人员及关联字段编码、`batch_create` 发送、成功响应条数核对与未知结果安全停机）。
 
 ---
 
-## 社区发布（本次不执行）
+## 版本与社区发布
 
-当前仅保留发布材料作为后续准备；尚未 merge 到发布分支、打 tag、创建 GitHub Release 或向
-`duckdb/community-extensions` 提交收录 PR，也不要把下面的占位描述符当成已发布状态。
-
-* 社区描述符：[`docs/community/description.yml`](docs/community/description.yml)
-  —— 提交社区 PR 时复制到 `duckdb/community-extensions` 的 `extensions/feishu_bitable/description.yml`。
-  其中 `repo.ref` 目前是占位符，需在打出 tag `v0.1.0` 后回填完整 commit SHA。
-* 发布门禁清单：[`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md)。
-* 平台排除：`wasm_mvp;wasm_eh;wasm_threads`（WASM 沙箱无原生 TLS 套接字，本扩展依赖 OpenSSL 直连
+* **当前版本**：[`v0.1.0`](https://github.com/tshelianthus/duckdb-feishu-bitable/releases/tag/v0.1.0)（`main` commit `82dc8a8081fd19e457b3c6d9462a6f8a45f251b2`，适配 DuckDB `v2.0.0`）。
+* **社区描述符**：[`docs/community/description.yml`](docs/community/description.yml)
+  —— 已回填 `v0.1.0` 对应的完整 commit SHA，合入 `main` 后即可作为 `extensions/feishu_bitable/description.yml` 向 `duckdb/community-extensions` 提交收录 PR。
+* **发布门禁清单**：[`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md)。
+* **平台排除**：`wasm_mvp;wasm_eh;wasm_threads`（WASM 沙箱无原生 TLS 套接字，本扩展依赖 OpenSSL 直连
   `https://open.feishu.cn`）。
 
 ---
