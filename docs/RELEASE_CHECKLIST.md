@@ -27,12 +27,15 @@
 - [x] `dev` 已通过 PR #7 合入 `main`（`82dc8a8081fd19e457b3c6d9462a6f8a45f251b2`）。
 - [x] 已在 `main` 顶点打 annotated tag `v0.1.0` 并推送至 `origin`。
 - [x] 已基于 tag `v0.1.0` 创建 GitHub Release：https://github.com/tshelianthus/duckdb-feishu-bitable/releases/tag/v0.1.0
-- [ ] 确认 `v0.1.0` 指向 SHA（`82dc8a8081fd19e457b3c6d9462a6f8a45f251b2`）上的 `MainDistributionPipeline.yml` 构建全绿（`online-sql-tests` 如处于 `integration-tests` 等待审批状态，可按需审批或跳过）。
+- [x] 确认 `v0.1.0` 指向 SHA（`82dc8a8081fd19e457b3c6d9462a6f8a45f251b2`）上的 `MainDistributionPipeline.yml` 构建与质量检查全绿（run `49705297810`：unit、format、tidy、全部平台二进制均通过）。
+  - 该 run 中 `Online SQL Tests / Check online test credentials` 失败，原因是 `integration-tests` 环境的部署分支仅限 `dev`、`main`，tag ref 被环境保护规则拒绝；与代码无关，**不要**为此移动或重打 tag。
+  - 已修复：`SQLTests.yml` 在 tag ref 上不再绑定 `integration-tests`，改为告警并跳过在线测试（在线测试已在 `main` / `dev` 上覆盖）。
+  - 社区收录以 `duckdb/community-extensions` 按 `repo.ref` 重新构建的结果为准，本仓库 tag 上的在线测试状态不是收录门禁。
 
 ## 6. 回填社区描述符 `repo.ref`（D-5）
 
 - [x] 已将 `v0.1.0^{commit}` 完整 40 位 SHA（`82dc8a8081fd19e457b3c6d9462a6f8a45f251b2`）填入 `docs/community/description.yml`。
-- [ ] 将本更新合入 `main`（**不要**重新打或移动 `v0.1.0` tag；描述符本身不参与扩展二进制构建）。
+- [x] 将本更新合入 `main`（PR #8，`3d17f71`；**不要**重新打或移动 `v0.1.0` tag；描述符本身不参与扩展二进制构建）。
 
 ## 7. 向 `duckdb/community-extensions` 提交收录 PR（D-6）
 
