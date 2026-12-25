@@ -24,11 +24,18 @@ jobs:
     secrets: inherit
 
   duckdb-stable-build:
-    name: Build extension binaries
+    name: Build extension binaries (DuckDB ${{ matrix.duckdb_version }})
     needs: unit-tests
+    strategy:
+      fail-fast: false
+      matrix:
+        # Extension binaries are locked to one DuckDB version, so each
+        # supported release is built and tested separately. Both releases use
+        # the v2.0-cyanoptera toolchain; artifact names include the version.
+        duckdb_version: [v2.0.0, v2.0.1]
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
     with:
-      duckdb_version: v2.0.0
+      duckdb_version: ${{ matrix.duckdb_version }}
       ci_tools_version: v2.0-cyanoptera
       extension_name: feishu_bitable
       # This extension needs native TLS sockets, which the Wasm sandbox cannot
