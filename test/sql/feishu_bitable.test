@@ -62,6 +62,16 @@ WHERE function_name IN (
 ----
 true
 
+# Named options must remain visible on both DuckDB API versions.
+query I
+SELECT count(*)
+FROM duckdb_functions()
+WHERE function_name IN ('feishu_bitable_scan', 'read_feishu_bitable', 'read_bitable')
+  AND list_has_all(parameters, ['secret', 'view_id', 'schema_mode', 'page_size', 'include_system_columns'])
+  AND list_contains(parameters, 'table_id') = (function_name <> 'feishu_bitable_scan');
+----
+5
+
 # Keep the load-smoke scalar, but label it as an internal test helper via description.
 query II
 SELECT function_name, description

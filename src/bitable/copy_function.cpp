@@ -3,6 +3,7 @@
 #include "auth/token_provider.hpp"
 #include "bitable/api_client.hpp"
 #include "bitable/api_response.hpp"
+#include "bitable/duckdb_compat.hpp"
 #include "bitable/field_type.hpp"
 #include "bitable/url_parser.hpp"
 #include "bitable/write_value_encoding.hpp"
@@ -165,7 +166,7 @@ void FeishuCopyOptions(ClientContext &, CopyOptionsInput &input) {
 vector<unique_ptr<Expression>> CopyToSelect(CopyToSelectInput &input) {
 	std::unordered_set<string> seen_columns;
 	for (auto &expression : input.select_list) {
-		auto name = expression->GetName().GetIdentifierName();
+		auto name = NameString(expression->GetName());
 		auto normalized_name = StringUtil::Lower(name);
 		if (!seen_columns.insert(normalized_name).second) {
 			throw InvalidInputException("feishu_bitable: duplicate source column \"" + name + "\" cannot be written");
@@ -176,13 +177,14 @@ vector<unique_ptr<Expression>> CopyToSelect(CopyToSelectInput &input) {
 
 //! Reads a VARCHAR option from the already type-validated COPY option map.
 string CopyOptionString(const CopyFunctionBindInput &input, const string &name) {
-	auto entry = input.info.options.find(Identifier(name));
+	auto entry = input.info.options.find(ColumnName(name));
 	if (entry == input.info.options.end() || entry->second.empty()) {
 		return string();
 	}
 	return entry->second[0].ToString();
 }
 
+#ifndef FEISHU_DUCKDB_1_5
 struct FeishuBatchSizeOverride {
 	bool present = false;
 	idx_t value = COPY_BATCH_SIZE_DEFAULT;
@@ -195,12 +197,14 @@ FeishuBatchSizeOverride &BatchSizeOverrideSlot() {
 	thread_local FeishuBatchSizeOverride slot;
 	return slot;
 }
-
+#endif
 idx_t CopyBatchSize(const CopyFunctionBindInput &input) {
+#ifndef FEISHU_DUCKDB_1_5
 	if (BatchSizeOverrideSlot().present) {
 		return BatchSizeOverrideSlot().value;
 	}
-	auto entry = input.info.options.find(Identifier("batch_size"));
+#endif
+	auto entry = input.info.options.find(ColumnName("batch_size"));
 	if (entry == input.info.options.end() || entry->second.empty()) {
 		return COPY_BATCH_SIZE_DEFAULT;
 	}
@@ -213,7 +217,7 @@ idx_t CopyBatchSize(const CopyFunctionBindInput &input) {
 
 //! Section 8.2: only the three exact lowercase values; empty / case variants fail at Bind.
 string CopyUserIdType(const CopyFunctionBindInput &input) {
-	auto entry = input.info.options.find(Identifier("user_id_type"));
+	auto entry = input.info.options.find(ColumnName("user_id_type"));
 	if (entry == input.info.options.end() || entry->second.empty()) {
 		return string("open_id");
 	}
@@ -556,11 +560,11 @@ void ValidateWriteColumns(const vector<string> &names, const vector<LogicalType>
 }
 
 unique_ptr<FunctionData> CopyToBind(ClientContext &context, CopyFunctionBindInput &input,
-                                    const vector<Identifier> &names, const vector<LogicalType> &sql_types) {
+                                    const vector<ColumnName> &names, const vector<LogicalType> &sql_types) {
 	vector<string> column_names;
 	column_names.reserve(names.size());
 	for (auto &name : names) {
-		column_names.emplace_back(name.GetIdentifierName());
+		column_names.emplace_back(NameString(name));
 	}
 	// .specs/03_API_CONTRACT.md section 8.7: DuckDB's Binder consumes most
 	// generic write options before this callback runs, so they are invisible
@@ -706,6 +710,7 @@ CopyFunction FeishuCopyFunction() {
 	return function;
 }
 
+#ifndef FEISHU_DUCKDB_1_5
 //! DuckDB 2.0 consumes COPY option "batch_size" before copy_to_bind and uses it
 //! as a generic row-group size. Validate the Feishu range while the value is
 //! still visible, then re-enter public Bind with plan cleared so copy_to_bind
@@ -715,7 +720,7 @@ BoundStatement PlanFeishuCopy(Binder &binder, CopyStatement &stmt) {
 		throw InvalidInputException("feishu_bitable: COPY statement is missing target information");
 	}
 	BatchSizeOverrideSlot() = FeishuBatchSizeOverride();
-	auto batch_entry = stmt.info->options.find(Identifier("batch_size"));
+	auto batch_entry = stmt.info->options.find(ColumnName("batch_size"));
 	if (batch_entry != stmt.info->options.end() && !batch_entry->second.empty()) {
 		auto value = batch_entry->second[0].GetValue<int64_t>();
 		if (value < static_cast<int64_t>(COPY_BATCH_SIZE_MIN) || value > static_cast<int64_t>(COPY_BATCH_SIZE_MAX)) {
@@ -746,12 +751,16 @@ BoundStatement PlanFeishuCopy(Binder &binder, CopyStatement &stmt) {
 		throw;
 	}
 }
+#endif
 
 } // namespace
 
 void RegisterCopyFunction(ExtensionLoader &loader) {
 	auto function = FeishuCopyFunction();
+#ifndef FEISHU_DUCKDB_1_5
 	function.plan = PlanFeishuCopy;
+#endif
+
 	loader.RegisterFunction(std::move(function));
 }
 

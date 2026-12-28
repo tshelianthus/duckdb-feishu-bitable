@@ -19,7 +19,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include_directories(src/include)
 
-# DuckDB 2.0.0's bundled httplib retries SSLPeerCouldBeClosed_ inside one
+# DuckDB's bundled httplib retries SSLPeerCouldBeClosed_ inside one
 # request, even after a POST body may have been sent. Generate a private copy
 # with that implicit replay removed; read-side retry policy remains in
 # api_client.cpp, while write-side calls can conservatively report an unknown
@@ -62,6 +62,11 @@ set(EXTENSION_SOURCES
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
+
+if(DUCKDB_MAJOR_VERSION EQUAL 1 AND DUCKDB_MINOR_VERSION EQUAL 5)
+  target_compile_definitions(${EXTENSION_NAME} PRIVATE FEISHU_DUCKDB_1_5)
+  target_compile_definitions(${LOADABLE_EXTENSION_NAME} PRIVATE FEISHU_DUCKDB_1_5)
+endif()
 
 # Link OpenSSL in both the static library and the loadable extension
 target_compile_features(${EXTENSION_NAME} PRIVATE cxx_std_17)

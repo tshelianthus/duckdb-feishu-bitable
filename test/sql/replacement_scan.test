@@ -50,7 +50,7 @@ Catalog Error: Table with name no_such_bitable_table does not exist!
 statement error
 SELECT * FROM 'no_such_file.parquet';
 ----
-Catalog Error: Table with name no_such_file.parquet does not exist!
+<REGEX>:(?s).*(Catalog Error: Table with name no_such_file[.]parquet does not exist!|IO Error: No files found that match the pattern "no_such_file[.]parquet").*
 
 # Fallthrough: non Feishu/Lark hosts are never intercepted, so the URL reaches
 # DuckDB's own handling instead of the Bitable scan.
@@ -64,9 +64,9 @@ Catalog Error: Table with name ftp://sample.feishu.cn/base/bascn123456 does not 
 statement error
 SELECT * FROM 'https://example.com/base/bascn123456';
 ----
-Missing Extension Error: File https://example.com/base/bascn123456 requires the extension httpfs to be loaded
+<REGEX>:(?s).*(Missing Extension Error: File https://example[.]com/base/bascn123456 requires the extension httpfs to be loaded|Catalog Error: Table with name https://example[.]com/base/bascn123456 does not exist!).*
 
 statement error
 SELECT * FROM 'https://feishu.cn.example.com/base/bascn123456';
 ----
-Missing Extension Error: File https://feishu.cn.example.com/base/bascn123456 requires the extension httpfs to be loaded
+<REGEX>:(?s).*(Missing Extension Error: File https://feishu[.]cn[.]example[.]com/base/bascn123456 requires the extension httpfs to be loaded|Catalog Error: Table with name https://feishu[.]cn[.]example[.]com/base/bascn123456 does not exist!).*

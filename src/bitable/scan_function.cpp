@@ -3,6 +3,7 @@
 #include "auth/token_provider.hpp"
 #include "bitable/api_client.hpp"
 #include "bitable/api_response.hpp"
+#include "bitable/duckdb_compat.hpp"
 #include "bitable/function_docs.hpp"
 #include "bitable/record_id_lookup.hpp"
 #include "bitable/search_pushdown.hpp"
@@ -14,7 +15,6 @@
 #include "duckdb/common/types/date.hpp"
 #include "duckdb/common/types/timestamp.hpp"
 #include "duckdb/common/types/vector.hpp"
-#include "duckdb/common/vector/list_vector.hpp"
 #include "duckdb/common/types/vector_buffer.hpp"
 #include "duckdb/common/enums/order_type.hpp"
 #include "duckdb/main/config.hpp"
@@ -119,6 +119,70 @@ struct ScanGlobalState : public GlobalTableFunctionState {
 	idx_t page_count = 0;
 };
 
+#ifdef FEISHU_DUCKDB_1_5
+const string &TableFunctionName(const TableFunction &function) {
+	return function.name;
+}
+bool IsComparison(const Expression &expression) {
+	return expression.GetExpressionClass() == ExpressionClass::BOUND_COMPARISON;
+}
+const Expression &ComparisonLeft(const Expression &expression) {
+	return *expression.Cast<BoundComparisonExpression>().left;
+}
+const Expression &ComparisonRight(const Expression &expression) {
+	return *expression.Cast<BoundComparisonExpression>().right;
+}
+const ColumnBinding &ColumnReferenceBinding(const BoundColumnRefExpression &expression) {
+	return expression.binding;
+}
+idx_t ColumnReferenceDepth(const BoundColumnRefExpression &expression) {
+	return expression.depth;
+}
+const Value &ConstantValue(const BoundConstantExpression &expression) {
+	return expression.value;
+}
+const auto &ConjunctionChildren(const BoundConjunctionExpression &expression) {
+	return expression.children;
+}
+const LogicalType &ExpressionTypeOf(const Expression &expression) {
+	return expression.return_type;
+}
+bool HasStaticFilters(const LogicalGet &get) {
+	return !get.table_filters.filters.empty();
+}
+#else
+const string &TableFunctionName(const TableFunction &function) {
+	return NameString(function.GetName());
+}
+bool IsComparison(const Expression &expression) {
+	return BoundComparisonExpression::IsComparison(expression);
+}
+const Expression &ComparisonLeft(const Expression &expression) {
+	return BoundComparisonExpression::Left(expression.Cast<BoundFunctionExpression>());
+}
+const Expression &ComparisonRight(const Expression &expression) {
+	return BoundComparisonExpression::Right(expression.Cast<BoundFunctionExpression>());
+}
+const ColumnBinding &ColumnReferenceBinding(const BoundColumnRefExpression &expression) {
+	return expression.Binding();
+}
+idx_t ColumnReferenceDepth(const BoundColumnRefExpression &expression) {
+	return expression.Depth();
+}
+const Value &ConstantValue(const BoundConstantExpression &expression) {
+	return expression.GetValue();
+}
+const auto &ConjunctionChildren(const BoundConjunctionExpression &expression) {
+	return expression.GetChildren();
+}
+const LogicalType &ExpressionTypeOf(const Expression &expression) {
+	return expression.GetReturnType();
+}
+bool HasStaticFilters(const LogicalGet &get) {
+	return get.table_filters.HasFilters();
+}
+#endif
+
 static string PercentEncode(const string &value) {
 	static const char *HEX = "0123456789ABCDEF";
 	string result;
@@ -192,11 +256,11 @@ static string FieldNamesJson(const vector<string> &names) {
 }
 
 static void SetInvalid(Vector &vector, idx_t row) {
-	FlatVector::ValidityMutable(vector).SetInvalid(row);
+	MutableFlatValidity(vector).SetInvalid(row);
 }
 
 static void WriteString(Vector &vector, idx_t row, const string &value) {
-	FlatVector::GetDataMutable<string_t>(vector)[row] = StringVector::AddString(vector, value);
+	MutableFlatData<string_t>(vector)[row] = StringVector::AddString(vector, value);
 }
 
 static void WriteList(Vector &vector, idx_t row, yyjson_val *value) {
@@ -208,17 +272,17 @@ static void WriteList(Vector &vector, idx_t row, yyjson_val *value) {
 	auto length = static_cast<idx_t>(entries_json.size());
 	auto offset = ListVector::GetListSize(vector);
 	ListVector::Reserve(vector, offset + length);
-	auto entries = FlatVector::GetDataMutable<list_entry_t>(vector);
+	auto entries = MutableFlatData<list_entry_t>(vector);
 	entries[row].offset = offset;
 	entries[row].length = length;
-	auto &child_vector = ListVector::GetChildMutable(vector);
-	auto child_data = FlatVector::GetDataMutable<string_t>(child_vector);
+	auto &child_vector = MutableListChild(vector);
+	auto child_data = MutableFlatData<string_t>(child_vector);
 	for (idx_t i = 0; i < length; i++) {
 		if (entries_json[i].is_null) {
-			FlatVector::ValidityMutable(child_vector).SetInvalid(offset + i);
+			MutableFlatValidity(child_vector).SetInvalid(offset + i);
 			continue;
 		}
-		FlatVector::ValidityMutable(child_vector).SetValid(offset + i);
+		MutableFlatValidity(child_vector).SetValid(offset + i);
 		child_data[offset + i] = StringVector::AddString(child_vector, entries_json[i].value);
 	}
 	ListVector::SetListSize(vector, offset + length);
@@ -245,7 +309,7 @@ static void WriteTypedValue(Vector &vector, idx_t row, yyjson_val *value, const 
 			SetInvalid(vector, row);
 			return;
 		}
-		FlatVector::GetDataMutable<double>(vector)[row] = number;
+		MutableFlatData<double>(vector)[row] = number;
 		break;
 	}
 	case LogicalTypeId::BOOLEAN: {
@@ -254,7 +318,7 @@ static void WriteTypedValue(Vector &vector, idx_t row, yyjson_val *value, const 
 			SetInvalid(vector, row);
 			return;
 		}
-		FlatVector::GetDataMutable<bool>(vector)[row] = boolean;
+		MutableFlatData<bool>(vector)[row] = boolean;
 		break;
 	}
 	case LogicalTypeId::TIMESTAMP: {
@@ -263,7 +327,7 @@ static void WriteTypedValue(Vector &vector, idx_t row, yyjson_val *value, const 
 			SetInvalid(vector, row);
 			return;
 		}
-		FlatVector::GetDataMutable<timestamp_t>(vector)[row] = timestamp_t(microseconds);
+		MutableFlatData<timestamp_t>(vector)[row] = timestamp_t(microseconds);
 		break;
 	}
 	case LogicalTypeId::LIST:
@@ -364,7 +428,7 @@ static void LoadFields(ClientContext &context, ScanBindData &bind_data) {
 }
 
 static string GetNamedString(TableFunctionBindInput &input, const char *key, const string &function_name) {
-	auto entry = input.named_parameters.find(Identifier(key));
+	auto entry = input.named_parameters.find(ColumnName(key));
 	if (entry == input.named_parameters.end()) {
 		return string();
 	}
@@ -446,9 +510,9 @@ static string ResolveFirstTableId(ClientContext &context, const ScanBindData &bi
 //! gsheets-style ergonomics: a browser URL as first argument, an optional
 //! `table` named parameter, and the default first table fallback.
 static unique_ptr<FunctionData> ScanBindInternal(ClientContext &context, TableFunctionBindInput &input,
-                                                 vector<LogicalType> &return_types, vector<Identifier> &names,
+                                                 vector<LogicalType> &return_types, vector<ColumnName> &names,
                                                  bool modern_interface) {
-	const string function_name = input.table_function.GetName().GetIdentifierName();
+	const string function_name = TableFunctionName(input.table_function);
 	auto result = make_uniq<ScanBindData>();
 	if (!modern_interface) {
 		if (input.inputs.size() != 2 || input.inputs[0].IsNull() || input.inputs[1].IsNull()) {
@@ -501,7 +565,7 @@ static unique_ptr<FunctionData> ScanBindInternal(ClientContext &context, TableFu
 	} else {
 		throw InvalidInputException("%s schema_mode must be 'typed' or 'json'", function_name);
 	}
-	auto page_size_entry = input.named_parameters.find(Identifier("page_size"));
+	auto page_size_entry = input.named_parameters.find(ColumnName("page_size"));
 	if (page_size_entry != input.named_parameters.end()) {
 		if (page_size_entry->second.IsNull()) {
 			throw InvalidInputException("%s page_size must not be NULL", function_name);
@@ -512,7 +576,7 @@ static unique_ptr<FunctionData> ScanBindInternal(ClientContext &context, TableFu
 		}
 		result->page_size = static_cast<idx_t>(page_size);
 	}
-	auto system_entry = input.named_parameters.find(Identifier("include_system_columns"));
+	auto system_entry = input.named_parameters.find(ColumnName("include_system_columns"));
 	if (system_entry != input.named_parameters.end()) {
 		if (system_entry->second.IsNull()) {
 			throw InvalidInputException("%s include_system_columns must not be NULL", function_name);
@@ -531,7 +595,7 @@ static unique_ptr<FunctionData> ScanBindInternal(ClientContext &context, TableFu
 		throw InvalidInputException("feishu_bitable: target table has no fields");
 	}
 	for (idx_t i = 0; i < result->fields.size(); i++) {
-		names.push_back(Identifier(result->fields[i].field_name));
+		names.push_back(ColumnName(result->fields[i].field_name));
 		return_types.push_back(MapFeishuFieldType(result->fields[i].type_id, result->schema_mode));
 	}
 	if (result->include_system_columns) {
@@ -544,19 +608,19 @@ static unique_ptr<FunctionData> ScanBindInternal(ClientContext &context, TableFu
 	}
 	result->result_names.reserve(names.size());
 	for (auto &name : names) {
-		result->result_names.emplace_back(name.GetIdentifierName());
+		result->result_names.emplace_back(NameString(name));
 	}
 	result->result_types = return_types;
 	return std::move(result);
 }
 
 static unique_ptr<FunctionData> ScanBind(ClientContext &context, TableFunctionBindInput &input,
-                                         vector<LogicalType> &return_types, vector<Identifier> &names) {
+                                         vector<LogicalType> &return_types, vector<ColumnName> &names) {
 	return ScanBindInternal(context, input, return_types, names, false);
 }
 
 static unique_ptr<FunctionData> ReadBind(ClientContext &context, TableFunctionBindInput &input,
-                                         vector<LogicalType> &return_types, vector<Identifier> &names) {
+                                         vector<LogicalType> &return_types, vector<ColumnName> &names) {
 	return ScanBindInternal(context, input, return_types, names, true);
 }
 
@@ -646,7 +710,7 @@ static RecordIdPredicate ClassifyRecordIdExpression(Expression &expr, const Logi
 		predicate.kind = RecordIdPredicateKind::OTHER;
 		return predicate;
 	}
-	if (!BoundComparisonExpression::IsComparison(expr) || expr.GetExpressionType() != ExpressionType::COMPARE_EQUAL) {
+	if (!IsComparison(expr) || expr.GetExpressionType() != ExpressionType::COMPARE_EQUAL) {
 		// Inequalities / IS NULL / OR / IN on record_id are not H-3 shapes.
 		predicate.kind = RecordIdPredicateKind::NON_EQUALITY;
 		return predicate;
@@ -654,15 +718,14 @@ static RecordIdPredicate ClassifyRecordIdExpression(Expression &expr, const Logi
 
 	const idx_t record_id_column = bind_data.fields.size();
 	auto &column_ids = get.GetColumnIds();
-	auto &comparison = expr.Cast<BoundFunctionExpression>();
-	auto &left = BoundComparisonExpression::Left(comparison);
-	auto &right = BoundComparisonExpression::Right(comparison);
+	auto &left = ComparisonLeft(expr);
+	auto &right = ComparisonRight(expr);
 
 	auto resolve_column = [&](const Expression &side) -> optional_idx {
 		if (side.GetExpressionClass() != ExpressionClass::BOUND_COLUMN_REF) {
 			return optional_idx();
 		}
-		auto &binding = side.Cast<BoundColumnRefExpression>().Binding();
+		auto &binding = ColumnReferenceBinding(side.Cast<BoundColumnRefExpression>());
 		if (binding.table_index != get.table_index || binding.column_index >= column_ids.size()) {
 			return optional_idx();
 		}
@@ -688,7 +751,7 @@ static RecordIdPredicate ClassifyRecordIdExpression(Expression &expr, const Logi
 		predicate.kind = RecordIdPredicateKind::OTHER;
 		return predicate;
 	}
-	const auto &constant_value = constant->GetValue();
+	const auto &constant_value = ConstantValue(*constant);
 	if (constant_value.IsNull() || constant_value.type().id() != LogicalTypeId::VARCHAR) {
 		predicate.kind = RecordIdPredicateKind::NON_EQUALITY;
 		return predicate;
@@ -702,7 +765,7 @@ static optional_idx ResolveScanColumnId(const Expression &side, const LogicalGet
 	if (side.GetExpressionClass() != ExpressionClass::BOUND_COLUMN_REF) {
 		return optional_idx();
 	}
-	auto &binding = side.Cast<BoundColumnRefExpression>().Binding();
+	auto &binding = ColumnReferenceBinding(side.Cast<BoundColumnRefExpression>());
 	auto &column_ids = get.GetColumnIds();
 	if (binding.table_index != get.table_index || binding.column_index >= column_ids.size()) {
 		return optional_idx();
@@ -787,12 +850,11 @@ static bool TryConstantToSearchAtom(const Value &value, SearchAtomicPredicate &a
 //! System columns (record_id / timestamps) and non-comparison shapes refuse.
 static bool TryClassifySearchAtomic(Expression &expr, const LogicalGet &get, const ScanBindData &bind_data,
                                     SearchAtomicPredicate &atom) {
-	if (!BoundComparisonExpression::IsComparison(expr)) {
+	if (!IsComparison(expr)) {
 		return false;
 	}
-	auto &comparison = expr.Cast<BoundFunctionExpression>();
-	auto &left = BoundComparisonExpression::Left(comparison);
-	auto &right = BoundComparisonExpression::Right(comparison);
+	auto &left = ComparisonLeft(expr);
+	auto &right = ComparisonRight(expr);
 	optional_ptr<const BoundConstantExpression> constant;
 	optional_idx column_id;
 	bool swapped = false;
@@ -821,7 +883,7 @@ static bool TryClassifySearchAtomic(Expression &expr, const LogicalGet &get, con
 	atom.field_name = bind_data.fields[field_idx].field_name;
 	atom.type_id = bind_data.fields[field_idx].type_id;
 	atom.op = op;
-	return TryConstantToSearchAtom(constant->GetValue(), atom);
+	return TryConstantToSearchAtom(ConstantValue(*constant), atom);
 }
 
 static bool TryCollectSearchAtoms(Expression &expr, const LogicalGet &get, const ScanBindData &bind_data,
@@ -832,7 +894,7 @@ static bool TryCollectSearchAtoms(Expression &expr, const LogicalGet &get, const
 				return false;
 			}
 			auto &conj = expr.Cast<BoundConjunctionExpression>();
-			for (auto &child : conj.GetChildren()) {
+			for (auto &child : ConjunctionChildren(conj)) {
 				if (!TryCollectSearchAtoms(*child, get, bind_data, expected_inner, atoms)) {
 					return false;
 				}
@@ -867,7 +929,7 @@ static bool TryFlattenSearchFilters(vector<unique_ptr<Expression>> &filters, con
 	    filters[0]->GetExpressionType() == ExpressionType::CONJUNCTION_OR) {
 		conjunction = SearchConjunction::OR;
 		auto &conj = filters[0]->Cast<BoundConjunctionExpression>();
-		for (auto &child : conj.GetChildren()) {
+		for (auto &child : ConjunctionChildren(conj)) {
 			SearchAtomicPredicate atom;
 			if (child->GetExpressionClass() == ExpressionClass::BOUND_CONJUNCTION ||
 			    !TryClassifySearchAtomic(*child, get, bind_data, atom)) {
@@ -934,10 +996,10 @@ static void PushdownScanFilters(ClientContext &, LogicalGet &get, FunctionData *
 
 static void PrepareOutputVectors(DataChunk &output) {
 	for (idx_t output_idx = 0; output_idx < output.ColumnCount(); output_idx++) {
-		FlatVector::ValidityMutable(output.data[output_idx]).SetAllValid(STANDARD_VECTOR_SIZE);
+		MutableFlatValidity(output.data[output_idx]).SetAllValid(STANDARD_VECTOR_SIZE);
 		if (output.data[output_idx].GetType().id() == LogicalTypeId::LIST) {
 			ListVector::SetListSize(output.data[output_idx], 0);
-			FlatVector::ValidityMutable(ListVector::GetChildMutable(output.data[output_idx])).Reset();
+			MutableFlatValidity(MutableListChild(output.data[output_idx])).Reset();
 		}
 	}
 }
@@ -959,7 +1021,7 @@ static void EmitRecordRow(ScanGlobalState &state, DataChunk &output, yyjson_val 
 			if (output.data[output_idx].GetType().id() != LogicalTypeId::BOOLEAN) {
 				throw IOException("feishu_bitable: invalid empty projection column type");
 			}
-			FlatVector::GetDataMutable<bool>(output.data[output_idx])[row] = true;
+			MutableFlatData<bool>(output.data[output_idx])[row] = true;
 			continue;
 		}
 		if (column_id == COLUMN_IDENTIFIER_ROW_ID) {
@@ -969,8 +1031,7 @@ static void EmitRecordRow(ScanGlobalState &state, DataChunk &output, yyjson_val 
 			if (state.emitted_rows > static_cast<idx_t>(std::numeric_limits<int64_t>::max()) - row) {
 				throw IOException("feishu_bitable: row identifier exceeds BIGINT range");
 			}
-			FlatVector::GetDataMutable<int64_t>(output.data[output_idx])[row] =
-			    static_cast<int64_t>(state.emitted_rows + row);
+			MutableFlatData<int64_t>(output.data[output_idx])[row] = static_cast<int64_t>(state.emitted_rows + row);
 			continue;
 		}
 		yyjson_val *value = nullptr;
@@ -1010,7 +1071,7 @@ static void ScanFunction(ClientContext &context, TableFunctionInput &input, Data
 			return state.api.Get(request_url, AuthorizationHeaders(state.access_token));
 		});
 		if (IsSingleRecordNotFound(response.status_code, response.body)) {
-			output.SetCardinalityUnsafe(0);
+			SetOutputSize(output, 0);
 			return;
 		}
 		EnsureReadHttpSuccess(response.status_code, response.body);
@@ -1023,13 +1084,13 @@ static void ScanFunction(ClientContext &context, TableFunctionInput &input, Data
 			throw IOException("feishu_bitable: malformed single-record response from Feishu API");
 		}
 		if (!record || yyjson_is_null(record)) {
-			output.SetCardinalityUnsafe(0);
+			SetOutputSize(output, 0);
 			return;
 		}
 		PrepareOutputVectors(output);
 		EmitRecordRow(state, output, record, 0);
 		state.emitted_rows = 1;
-		output.SetCardinalityUnsafe(1);
+		SetOutputSize(output, 1);
 		return;
 	}
 
@@ -1084,7 +1145,7 @@ static void ScanFunction(ClientContext &context, TableFunctionInput &input, Data
 				state.consecutive_empty_pages = 0;
 			}
 			if (row_count > 0 || !state.has_more) {
-				output.SetCardinalityUnsafe(row_count);
+				SetOutputSize(output, row_count);
 				return;
 			}
 		}
@@ -1132,14 +1193,14 @@ static void ScanFunction(ClientContext &context, TableFunctionInput &input, Data
 			state.consecutive_empty_pages = 0;
 		}
 		if (row_count > 0 || !state.has_more) {
-			output.SetCardinalityUnsafe(row_count);
+			SetOutputSize(output, row_count);
 			return;
 		}
 	}
 }
 
 static bool IsFeishuScan(const LogicalGet &get) {
-	const auto &name = get.function.GetName();
+	const auto &name = TableFunctionName(get.function);
 	return name == "feishu_bitable_scan" || name == "read_feishu_bitable" || name == "read_bitable";
 }
 
@@ -1153,19 +1214,19 @@ static optional_idx ResolveOrderColumn(Expression &expr, LogicalOperator &source
 		return optional_idx();
 	}
 	auto &ref = expr.Cast<BoundColumnRefExpression>();
-	if (ref.Depth() != 0 || !StringType::GetCollation(ref.GetReturnType()).empty()) {
+	if (ColumnReferenceDepth(ref) != 0 || !StringType::GetCollation(ExpressionTypeOf(ref)).empty()) {
 		return optional_idx();
 	}
 	if (source.type == LogicalOperatorType::LOGICAL_PROJECTION) {
 		auto &projection = source.Cast<LogicalProjection>();
-		auto &binding = ref.Binding();
+		auto &binding = ColumnReferenceBinding(ref);
 		if (binding.table_index != projection.table_index || binding.column_index >= projection.expressions.size()) {
 			return optional_idx();
 		}
 		auto &inner = *projection.expressions[binding.column_index];
 		if (inner.GetExpressionClass() != ExpressionClass::BOUND_COLUMN_REF ||
-		    inner.Cast<BoundColumnRefExpression>().Depth() != 0 ||
-		    !StringType::GetCollation(inner.GetReturnType()).empty()) {
+		    ColumnReferenceDepth(inner.Cast<BoundColumnRefExpression>()) != 0 ||
+		    !StringType::GetCollation(ExpressionTypeOf(inner)).empty()) {
 			return optional_idx();
 		}
 		return ResolveScanColumnId(inner, get);
@@ -1183,7 +1244,7 @@ static bool TryCollectEquivalentSorts(const LogicalOrder &order, LogicalOperator
 	    bind_data.schema_mode != SchemaMode::TYPED || !bind_data.search_plan.sorts.empty()) {
 		return false;
 	}
-	if (get.table_filters.HasFilters() || (get.dynamic_filters && get.dynamic_filters->HasFilters())) {
+	if (HasStaticFilters(get) || (get.dynamic_filters && get.dynamic_filters->HasFilters())) {
 		return false;
 	}
 	for (auto &node : order.orders) {
@@ -1282,16 +1343,16 @@ static void OptimizeFeishuSortPushdown(OptimizerExtensionInput &, unique_ptr<Log
 	RewriteFeishuSort(plan);
 }
 
-static void AddSharedNamedParameters(TableFunction &function) {
-	// Typed kwargs stay optional. Keyword-only parameters without defaults are
-	// required, so a call that omits secret would no longer bind.
-	function.GetSignature().WithTypedKwargs("options", [](TypedKwargs &options) {
-		options.Add("secret", LogicalType::VARCHAR);
-		options.Add("view_id", LogicalType::VARCHAR);
-		options.Add("schema_mode", LogicalType::VARCHAR);
-		options.Add("page_size", LogicalType::INTEGER);
-		options.Add("include_system_columns", LogicalType::BOOLEAN);
-	});
+static void AddReadNamedParameters(TableFunction &function, bool accepts_table_id) {
+	vector<std::pair<const char *, LogicalType>> parameters {{"secret", LogicalType::VARCHAR},
+	                                                         {"view_id", LogicalType::VARCHAR},
+	                                                         {"schema_mode", LogicalType::VARCHAR},
+	                                                         {"page_size", LogicalType::INTEGER},
+	                                                         {"include_system_columns", LogicalType::BOOLEAN}};
+	if (accepts_table_id) {
+		parameters.emplace_back("table_id", LogicalType::VARCHAR);
+	}
+	RegisterNamedParameters(function, parameters);
 }
 
 } // namespace
@@ -1300,7 +1361,7 @@ void RegisterScanFunction(ExtensionLoader &loader) {
 	// Classic, fully backwards compatible entry point.
 	TableFunction scan("feishu_bitable_scan", {LogicalType::VARCHAR, LogicalType::VARCHAR}, ScanFunction, ScanBind,
 	                   ScanInitGlobal);
-	AddSharedNamedParameters(scan);
+	AddReadNamedParameters(scan, false);
 	scan.projection_pushdown = true;
 	scan.pushdown_complex_filter = PushdownScanFilters;
 	CreateTableFunctionInfo scan_info(std::move(scan));
@@ -1317,9 +1378,7 @@ void RegisterScanFunction(ExtensionLoader &loader) {
 		for (auto &arguments : {vector<LogicalType> {LogicalType::VARCHAR},
 		                        vector<LogicalType> {LogicalType::VARCHAR, LogicalType::VARCHAR}}) {
 			TableFunction read(name, arguments, ScanFunction, ReadBind, ScanInitGlobal);
-			AddSharedNamedParameters(read);
-			read.GetSignature().ExtendTypedKwargs(
-			    [](TypedKwargs &options) { options.Add("table_id", LogicalType::VARCHAR); });
+			AddReadNamedParameters(read, true);
 			read.projection_pushdown = true;
 			read.pushdown_complex_filter = PushdownScanFilters;
 			function_set.AddFunction(std::move(read));
