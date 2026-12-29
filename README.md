@@ -1,44 +1,32 @@
 # duckdb-feishu-bitable
 
-DuckDB 飞书多维表格读写扩展。可直接使用 DuckDB SQL 查询飞书多维表格（Bitable），并通过显式
-`COPY ... (FORMAT feishu_bitable)` 向指定数据表批量追加记录，无需中间库转存与离线文件同步。
-
-> **当前状态**：`v0.1.0` 已基于 DuckDB `v2.0.0` 发布 tag 与 [GitHub Release](https://github.com/tshelianthus/duckdb-feishu-bitable/releases/tag/v0.1.0)，
-> 读侧全链路与显式 append-only `COPY ... (FORMAT feishu_bitable)` 写回路径均已实现并通过本地与在线验收。
-> 写回不会由查询、Replacement Scan 或未指定 `FORMAT` 的 `COPY` 隐式触发。当前正在准备向
-> DuckDB Community Extensions 提交收录 PR（收录合入部署前请先按下方“本地构建”方式使用）。
-
-本仓库基于 [DuckDB Extension Template](https://github.com/duckdb/extension-template)，遵循 Community Extensions 构建与发布规范。
-
----
-
-## 核心特性
-
-* **原生 SQL 查询**：将飞书多维表格映射为 DuckDB 关系模型，支持过滤、聚合与本地数据关联。
-* **安全凭据隔离**：基于 DuckDB Secret 管理应用凭据或委托用户令牌；应用 token 自动刷新且不落盘，敏感值统一脱敏。
-* **双模式解析**：
-  * **Typed Mode（默认）**：基于飞书字段元数据映射为 DuckDB 原生类型。
-  * **JSON Mode**：保留原始字段结构，适配动态 Schema 与复杂嵌套字段。
-* **零摩擦查询（对标 gsheets）**：直接粘贴浏览器 URL 查询，支持 `read_feishu_bitable` / `read_bitable` 现代命名、`FROM 'https://...'` 替换扫描与未指定数据表时的首表自动回退。
-* **流式低内存开销**：分页拉取与 DataChunk 向量化流式对接，支持投影下推；每次调用只拉取一页，`LIMIT` 满足后不再发起后续分页请求。
-* **企业级弹性**：读侧内置 HTTP 429 退避重试与网络超时恢复；写侧只重试确定未提交或明确限流的请求。
-* **受控批量追加**：显式 `COPY` 使用 Feishu `records/batch_create`，按 1–500 行串行分批；只在收到确定成功响应后推进已确认进度，结果未知时停止并要求人工核对。
-
----
+用 DuckDB SQL 查询飞书多维表格或 Lark Base。用 `COPY` 向已有数据表追加记录。
 
 ## 快速上手
 
 ### 1. 安装与加载
 
 ```sql
--- 社区收录 PR 合入部署前，先按“本地构建”章节构建，再加载本地产物
-LOAD './build/release/extension/feishu_bitable/feishu_bitable.duckdb_extension';
+INSTALL feishu_bitable FROM community;
+LOAD feishu_bitable;
 ```
 
-### 2. 配置飞书凭据（应用凭据或用户令牌二选一）
+**源码兼容性**。`dev` 源码已通过 DuckDB `v1.5.5`、`v1.5.6`、`v2.0.0` 和 `v2.0.1` 在 Linux x86_64、
+Linux ARM64、macOS ARM64、Windows x86_64（MSVC）和 Windows MinGW 全部 20 个版本与平台组合的构建与离线测试。
+已发布的 `v0.1.0` 仅适配 DuckDB `v2.0.x`，与 `1.5.x` 不兼容；`1.5.5` / `1.5.6` 目前需从源码构建或使用对应的构建产物。
+[GitHub Actions 2.0 验证记录](https://github.com/tshelianthus/duckdb-feishu-bitable/actions/runs/51877955697) ·
+[四版本复验记录](https://github.com/tshelianthus/duckdb-feishu-bitable/actions/runs/52439772526) ·
+[1.5 macOS 复验](https://github.com/tshelianthus/duckdb-feishu-bitable/actions/runs/52443057246)
 
-模式 A 使用飞书自建应用的 `APP_ID` + `APP_SECRET`，通过
-`tenant_access_token/internal` 换取 `tenant_access_token`：
+**社区安装**。DuckDB `v2.0.1` 的社区下载端点在上述五个平台均返回 HTTP 200。
+Linux x86_64 和 Linux ARM64 已验证安装和加载。`v1.5.5`、`v1.5.6` 和 `v2.0.0` 在同一组平台的端点均返回 HTTP 404。
+若社区仓库没有对应的安装包，可使用与 DuckDB 版本和平台匹配的 GitHub Release 资产，或从源码构建。
+[社区安装验证记录](docs/RELEASE_CHECKLIST.md#8-验证社区安装d-7--d-7a--d-8) ·
+[GitHub Release](https://github.com/tshelianthus/duckdb-feishu-bitable/releases/tag/v0.1.0)
+
+### 2. 配置访问凭据
+
+使用目标表所在平台的自建应用凭据。扩展用 `APP_ID` 和 `APP_SECRET` 换取租户访问令牌。
 
 ```sql
 CREATE SECRET company_feishu (
@@ -48,8 +36,7 @@ CREATE SECRET company_feishu (
 );
 ```
 
-模式 B 直接使用委托用户令牌 `USER_ACCESS_TOKEN`，跳过 tenant token 换取，适合自建应用尚未开通
-`bitable:app` 等应用身份权限、但已有用户令牌（例如 lark-cli 内置应用签发令牌）的环境：
+也可以使用有权访问目标表的用户访问令牌。
 
 ```sql
 CREATE SECRET user_feishu (
@@ -58,12 +45,36 @@ CREATE SECRET user_feishu (
 );
 ```
 
-两种模式按用途互斥；若创建语句同时提供三项，`USER_ACCESS_TOKEN` 优先，`APP_ID` / `APP_SECRET` 不会保存或使用。
-`APP_SECRET` 与 `USER_ACCESS_TOKEN` 均由 DuckDB Secret
-Manager 脱敏，`duckdb_secrets()` 不会返回明文。
-两种模式缺少所需的非空参数时均抛出 `Invalid Input Error`。
+每个 Secret 选择一种凭据。两种都填时，扩展只使用 `USER_ACCESS_TOKEN`。
+`duckdb_secrets()` 会隐藏 `APP_SECRET` 和 `USER_ACCESS_TOKEN` 的明文。
 
-### 3. 元数据发现
+### 3. 查询一张表
+
+从浏览器复制完整链接，保留 `table` 参数以指定数据表。省略表 ID 时，查询读取第一张表。
+
+```sql
+SELECT *
+FROM read_bitable(
+    'https://<tenant>.feishu.cn/base/<app_token>?table=<table_id>',
+    secret = 'company_feishu'
+)
+LIMIT 10;
+```
+
+### Lark 用户
+
+在 Lark 开放平台创建应用，使用它的凭据配置 `TYPE feishu` Secret。将上面的链接换成
+`https://<tenant>.larksuite.com/base/<app_token>?table=<table_id>`。
+读取和 `COPY` 都会根据完整链接选择 Lark API 和鉴权站点 `open.larksuite.com`。
+确保应用有权访问目标 Base，并已开通相应的读取或写入权限。
+[Lark Base 开发文档](https://open.larksuite.com/document/uAjLw4CM/ukTMukTMukTM/bitable/notification)
+
+仅传 `app_token` 时，扩展使用国内飞书 API。`feishu_bitable_scan`、
+`feishu_bitable_tables` 和 `feishu_bitable_fields` 也使用国内飞书 API。
+Lark 链接的路由已核对 `v0.1.0` 源码，Lark 租户读写尚未做在线验收。
+[URL 路由源码](https://github.com/tshelianthus/duckdb-feishu-bitable/blob/v0.1.0/src/bitable/url_parser.cpp)
+
+### 4. 查看表和字段（国内飞书）
 
 ```sql
 -- 查看指定多维表格中的数据表
@@ -79,7 +90,7 @@ FROM feishu_bitable_fields('app_token', 'table_id', SECRET = 'company_feishu', V
 * `feishu_bitable_fields` 返回：`field_id`、`field_name`、`type_id`、`type_name`、`is_primary`、
   `description`、`property_json`；命名参数：`SECRET`、`VIEW_ID`。
 
-### 4. 数据查询与导出
+### 5. 查询并导出数据
 
 ```sql
 -- 基础查询
@@ -97,9 +108,9 @@ COPY (
 ) TO 'export.parquet' (FORMAT PARQUET, COMPRESSION ZSTD);
 ```
 
-### 5. 显式批量追加写回（范围 B）
+### 6. 向已有表追加记录
 
-目标表必须显式给出；写侧不会像读侧那样自动选择第一张表。源查询的列名必须与目标飞书字段名一致：
+请指定目标表，并让源查询的列名与目标表的字段名一致。
 
 ```sql
 COPY (
@@ -115,20 +126,18 @@ COPY (
 );
 ```
 
-目标也可写成包含 `table` 参数的飞书/Lark Base URL；显式 `table_id` 始终优先。当前只做
-「往已有表里追加行」，不做改行、删行、整表覆盖、自动建表或自动加字段。
+也可以使用带 `table` 参数的完整链接作为目标。同时指定 `table_id` 时，以它为准。每批写入 1 至 500 行。
 
 **可以写入的列**：文本类、数字类、复选框、日期时间、单选、多选、人员、单向/双向关联。
 人员列用 `LIST(VARCHAR)`，扩展会编成 `[{"id":"..."}]`；默认按 `open_id` 解释，也可在
 `COPY` 选项里写 `user_id_type 'union_id'` 或 `'user_id'`。关联列同样用 `LIST(VARCHAR)`，
 元素是目标行的 `record_id`。
 
-**写不了、会直接报错的列**（不是 bug，是刻意不做）：公式、创建/修改时间、创建/修改人、
-自动编号（飞书本身只读）；以及附件、地理位置、群组（本扩展永不支持写入）。
+写入公式、创建或修改时间、创建人、修改人、自动编号、附件、地理位置或群组字段时，扩展会报错。
 
 写回需要编辑权限：应用或授权用户必须持有「查看、评论、编辑和管理多维表格」（常见 scope 为 `bitable:app`），并且是该 Base 的协作者；**仅有读取权限不能写入**（依据 `.specs/06_WRITEBACK_RESEARCH.md` §1.1 与 `.specs/03_API_CONTRACT.md` §8）。E-2.6 只实测了应用身份；用户身份沿用官方权限表，本轮未复测。
 
-单批失败按整批处理，但多个批次之间没有事务：前面已确认成功的批次不会因后续批次失败而回滚。
+后续批次失败时，已成功写入的记录会保留。
 读超时、断连、5xx 或无法验证响应时，扩展不会自动重放该批次，以免重复创建记录；错误会给出已确认的批次/行数
 和结果未知的行区间。重跑前先核对远端实际状态，例如：
 
@@ -143,7 +152,7 @@ FROM read_feishu_bitable('<app_token>', table_id => '<table_id>');
 
 ### `read_feishu_bitable` / `read_bitable`
 
-推荐入口，命名对齐 DuckDB 原生的 `read_csv` / `read_parquet`。`read_bitable` 是完全等价的别名。
+两个函数的参数和行为相同。
 
 ```sql
 -- 直接粘贴浏览器地址栏 URL：自动解析 app_token / table / view
@@ -191,7 +200,7 @@ SELECT * FROM 'https://example.larksuite.com/base/bascn123456';  -- 回退首表
 其余表名与文件格式完全交还 DuckDB 原生处理。Lark URL 使用 Lark API 区域；Wiki URL
 会先解析 Wiki 节点的底层 Bitable `obj_token`，再读取对应 Base。
 
-### `feishu_bitable_scan`（经典接口，100% 向后兼容）
+### `feishu_bitable_scan`（国内飞书）
 
 ```sql
 SELECT * FROM feishu_bitable_scan(
@@ -226,13 +235,9 @@ SELECT * FROM feishu_bitable_scan(
 
 ---
 
-## 功能范围与边界
+## 字段类型和查询限制
 
-### 实现能力（Implementation）
-
-飞书自建应用身份鉴权（`tenant_access_token`）或委托用户令牌鉴权；应用凭据交换使用 POST，数据与元数据读取保持只读 GET；另支持只读流式扫描、投影下推、惰性分页（`LIMIT` 满足后不再请求后续页）、429 重试，扁平标量谓词（含可编码的日期 `ExactDate` 比较）在无 `VIEW_ID` 时可走 `records/search`，以及显式 `COPY ... (FORMAT feishu_bitable)` 的 append-only 批量追加写回。
-
-### 支持的类型（Supported Types）
+### 字段类型
 
 | 飞书字段类型 | DuckDB 类型 (Typed Mode) |
 | --- | --- |
@@ -247,19 +252,13 @@ SELECT * FROM feishu_bitable_scan(
 `SCHEMA_MODE = 'json'` 时所有列统一返回 `JSON`，用于动态 Schema 与深层嵌套字段。
 记录中缺失的字段一律以 SQL `NULL` 输出。
 
-### 限制（Limitations）
+### 查询限制
 
-注意：DuckDB v2.0.0 的 TableFunction 没有 LIMIT 下推接口，本扩展**不做** LIMIT 下推；
-提前终止是"每次扫描调用只拉取一页、DuckDB 拿够行数后不再回调"的自然结果。
+扩展逐页请求记录。DuckDB 取得 `LIMIT` 所需的行数后，扩展停止请求后续页。
 
 谓词下推仅覆盖已验证的扁平子集。SQL `ORDER BY` 只对 Typed 模式的文本、数字、日期列下推（默认空值在最后，且不能带 `VIEW_ID`）；其他类型、`NULLS FIRST` 和带 `VIEW_ID` 的排序仍在 DuckDB 本地执行。日期字段只下推可编码为官方 `ExactDate` 的
 `=` / `>` / `<`，相对日期与日期 `!=` / `>=` / `<=`、空值、`IN`、`LIKE`、嵌套 AND/OR、
 复合字段及带 `VIEW_ID` 的查询仍走 GET list + 本地过滤。
-
-**永远不做**：跨批次事务、整表覆盖写、自动建表、`INSERT INTO` 语法、写侧猜第一张表、
-附件上传/下载、地理位置与群组写入、浏览器 OAuth 弹窗、电子表格/云文档/知识库/消息、增量 CDC。
-
-**暂时不做**（有真实需求再评估）：改已有记录、删记录。
 
 人员与关联已经可以写；我们只在真实环境里验过匹配的 `open_id` 和合法关联 `record_id`，
 `union_id` / 雇员 `user_id` 还没有成功样本。读附件时 JSON 里已有 `file_token` 等元数据，
@@ -277,7 +276,7 @@ git clone https://github.com/Microsoft/vcpkg.git
 export VCPKG_TOOLCHAIN_PATH=`pwd`/vcpkg/scripts/buildsystems/vcpkg.cmake
 ```
 
-然后：
+初始化子模块并运行构建和测试。
 
 ```sh
 git submodule update --init --recursive
@@ -301,28 +300,12 @@ make test_all           # 两者一并运行
 
 ---
 
-## 开发状态
+## 版本与构建记录
 
-已落地并完成验收（基于 DuckDB `v2.0.0` / `v2.0-cyanoptera`）：
+扩展已收录到 DuckDB 社区仓库。项目 Release `v0.1.0` 提供面向 DuckDB `v2.0.0` 的预编译资产。
+安装包须与 DuckDB 版本和平台匹配。源码构建与社区包的验收记录见发布检查表。
+[GitHub Release](https://github.com/tshelianthus/duckdb-feishu-bitable/releases/tag/v0.1.0) · [发布检查表](docs/RELEASE_CHECKLIST.md)
 
-* `TYPE feishu` Secret（支持 `APP_ID` + `APP_SECRET` 与 `USER_ACCESS_TOKEN` 双模式）与 Token 缓存；
-* `feishu_bitable_tables` / `feishu_bitable_fields` 元数据函数；
-* `feishu_bitable_scan` / `read_feishu_bitable` / `read_bitable` 向量化流式扫描、投影下推、惰性分页、扁平标量/日期谓词与 `ORDER BY` 下推（`records/search`）、URL 解析、`FROM 'https://...'` 替换扫描与首表回退；
-* 显式 append-only `COPY ... (FORMAT feishu_bitable)` 批量写回（含标量、多选、人员及关联字段编码、`batch_create` 发送、成功响应条数核对与未知结果安全停机）。
-
----
-
-## 版本与社区发布
-
-* **当前版本**：[`v0.1.0`](https://github.com/tshelianthus/duckdb-feishu-bitable/releases/tag/v0.1.0)（`main` commit `82dc8a8081fd19e457b3c6d9462a6f8a45f251b2`，适配 DuckDB `v2.0.0`）。
-* **社区描述符**：[`docs/community/description.yml`](docs/community/description.yml)
-  —— 已回填 `v0.1.0` 对应的完整 commit SHA，合入 `main` 后即可作为 `extensions/feishu_bitable/description.yml` 向 `duckdb/community-extensions` 提交收录 PR。
-* **发布门禁清单**：[`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md)。
-* **平台排除**：`wasm_mvp;wasm_eh;wasm_threads`（WASM 沙箱无原生 TLS 套接字，本扩展依赖 OpenSSL 直连
-  `https://open.feishu.cn`）。
-
----
-
-## License
+## 许可证
 
 [MIT License](LICENSE)
