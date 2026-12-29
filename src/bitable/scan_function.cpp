@@ -151,7 +151,8 @@ bool HasStaticFilters(const LogicalGet &get) {
 	return !get.table_filters.filters.empty();
 }
 #else
-const string &TableFunctionName(const TableFunction &function) {
+template <class Function>
+const string &TableFunctionName(const Function &function) {
 	return NameString(function.GetName());
 }
 bool IsComparison(const Expression &expression) {
@@ -1344,13 +1345,14 @@ static void OptimizeFeishuSortPushdown(OptimizerExtensionInput &, unique_ptr<Log
 }
 
 static void AddReadNamedParameters(TableFunction &function, bool accepts_table_id) {
-	vector<std::pair<const char *, LogicalType>> parameters {{"secret", LogicalType::VARCHAR},
-	                                                         {"view_id", LogicalType::VARCHAR},
-	                                                         {"schema_mode", LogicalType::VARCHAR},
-	                                                         {"page_size", LogicalType::INTEGER},
-	                                                         {"include_system_columns", LogicalType::BOOLEAN}};
+	vector<std::pair<const char *, LogicalType>> parameters {
+	    {"secret", LogicalType(LogicalTypeId::VARCHAR)},
+	    {"view_id", LogicalType(LogicalTypeId::VARCHAR)},
+	    {"schema_mode", LogicalType(LogicalTypeId::VARCHAR)},
+	    {"page_size", LogicalType(LogicalTypeId::INTEGER)},
+	    {"include_system_columns", LogicalType(LogicalTypeId::BOOLEAN)}};
 	if (accepts_table_id) {
-		parameters.emplace_back("table_id", LogicalType::VARCHAR);
+		parameters.emplace_back("table_id", LogicalType(LogicalTypeId::VARCHAR));
 	}
 	RegisterNamedParameters(function, parameters);
 }
