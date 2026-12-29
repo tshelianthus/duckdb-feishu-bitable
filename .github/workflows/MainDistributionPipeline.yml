@@ -8,6 +8,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      legacy_macos_ref:
+        description: 'Run only DuckDB 1.5 macOS ARM64 builds for this source ref'
+        type: string
+        required: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.head_ref || '' }}-${{ github.base_ref || '' }}-${{ github.ref != 'refs/heads/main' && github.sha || '' }}
@@ -19,11 +24,13 @@ jobs:
     uses: ./.github/workflows/UnitTests.yml
 
   online-sql-tests:
+    if: ${{ !inputs.legacy_macos_ref }}
     name: Online SQL Tests
     uses: ./.github/workflows/SQLTests.yml
     secrets: inherit
 
   duckdb-stable-build:
+    if: ${{ !inputs.legacy_macos_ref }}
     name: Build extension binaries (DuckDB ${{ matrix.duckdb_version }})
     needs: unit-tests
     strategy:
@@ -60,9 +67,12 @@ jobs:
       ci_tools_version: v1.5-variegata
       extension_name: feishu_bitable
       reduced_ci_mode: ${{ github.event_name == 'workflow_dispatch' && 'disabled' || 'auto' }}
-      exclude_archs: 'osx_amd64;wasm_mvp;wasm_eh;wasm_threads'
+      override_repository: ${{ inputs.legacy_macos_ref && github.repository || '' }}
+      override_ref: ${{ inputs.legacy_macos_ref || '' }}
+      exclude_archs: ${{ inputs.legacy_macos_ref && 'linux_amd64;linux_arm64;windows_amd64;windows_amd64_mingw;osx_amd64;wasm_mvp;wasm_eh;wasm_threads' || 'osx_amd64;wasm_mvp;wasm_eh;wasm_threads' }}
 
   code-quality-check:
+    if: ${{ !inputs.legacy_macos_ref }}
     name: Code Quality Check
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_code_quality.yml@v2.0-cyanoptera
     with:
