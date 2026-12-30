@@ -2,13 +2,13 @@
 # When opening the submission PR against duckdb/community-extensions, copy this
 # file (with these leading internal comments removed) to:
 #   extensions/feishu_bitable/description.yml
-# Do NOT re-tag v0.1.0 after updating repo.ref here; the descriptor does not
+# Do NOT re-tag after updating repo.ref here; the descriptor does not
 # participate in building the extension binary.
 
 extension:
   name: feishu_bitable
   description: Query and append to Feishu/Lark Bitable (multi-dimensional tables) directly from DuckDB SQL
-  version: 0.1.0
+  version: 0.1.1
   language: C++
   build: cmake
   license: MIT

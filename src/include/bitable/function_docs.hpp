@@ -1,10 +1,26 @@
 #pragma once
 
 #include "duckdb.hpp"
+
 #include "duckdb/parser/parsed_data/create_function_info.hpp"
 
 namespace duckdb {
 namespace feishu {
+
+inline void RegisterNamedParameters(TableFunction &function,
+                                    const vector<std::pair<const char *, LogicalType>> &parameters) {
+#ifdef FEISHU_DUCKDB_1_5
+	for (const auto &parameter : parameters) {
+		function.named_parameters[parameter.first] = parameter.second;
+	}
+#else
+	function.GetSignature().WithTypedKwargs("options", [&](TypedKwargs &options) {
+		for (const auto &parameter : parameters) {
+			options.Add(parameter.first, parameter.second);
+		}
+	});
+#endif
+}
 
 //! Build catalog FunctionDescription for community-page / duckdb_functions() metadata.
 //!

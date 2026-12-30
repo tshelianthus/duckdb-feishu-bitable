@@ -9,6 +9,10 @@ set(UNSAFE_RETRY [=[  if (error == Error::SSLPeerCouldBeClosed_) {
     // If still failing with SSLPeerCouldBeClosed_, convert to Read error
     if (error == Error::SSLPeerCouldBeClosed_) { error = Error::Read; }
   }]=])
+set(UNSAFE_RETRY_1_5 [=[  if (error == Error::SSLPeerCouldBeClosed_) {
+    assert(!ret);
+    ret = send_(req, res, error);
+  }]=])
 set(SAFE_NO_RETRY [=[  // Do not replay a request after bytes may have been sent. The
   // extension's caller classifies this outcome and decides whether a retry is
   // safe for the particular HTTP method.
@@ -16,7 +20,11 @@ set(SAFE_NO_RETRY [=[  // Do not replay a request after bytes may have been sent
 
 string(FIND "${HTTPLIB_SOURCE}" "${UNSAFE_RETRY}" UNSAFE_RETRY_OFFSET)
 if(UNSAFE_RETRY_OFFSET EQUAL -1)
-  message(FATAL_ERROR "The pinned httplib source no longer contains the expected implicit retry")
+  set(UNSAFE_RETRY "${UNSAFE_RETRY_1_5}")
+  string(FIND "${HTTPLIB_SOURCE}" "${UNSAFE_RETRY}" UNSAFE_RETRY_OFFSET)
+  if(UNSAFE_RETRY_OFFSET EQUAL -1)
+    message(FATAL_ERROR "The pinned httplib source no longer contains the expected implicit retry")
+  endif()
 endif()
 
 string(REPLACE "${UNSAFE_RETRY}" "${SAFE_NO_RETRY}" HTTPLIB_SOURCE "${HTTPLIB_SOURCE}")

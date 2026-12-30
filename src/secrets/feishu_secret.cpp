@@ -1,5 +1,7 @@
 #include "secrets/feishu_secret.hpp"
 
+#include "bitable/duckdb_compat.hpp"
+
 #include "duckdb/catalog/catalog_transaction.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/main/secret/secret.hpp"
@@ -68,7 +70,7 @@ const KeyValueSecret &RequireFeishuKeyValueSecret(const SecretEntry &entry, cons
 
 string RequireCredentialValue(const KeyValueSecret &secret, const string &key, const string &description) {
 	Value value;
-	if (!secret.TryGetValue(Identifier(key), value) || value.IsNull()) {
+	if (!secret.TryGetValue(ColumnName(key), value) || value.IsNull()) {
 		throw InvalidInputException("Feishu secret %s is missing required credentials", description);
 	}
 	string result;
@@ -132,7 +134,7 @@ FeishuCredentials GetFeishuCredentials(ClientContext &context, const string &sec
 	FeishuCredentials result;
 
 	Value user_token_value;
-	if (secret.TryGetValue(Identifier(USER_ACCESS_TOKEN_KEY), user_token_value) && !user_token_value.IsNull()) {
+	if (secret.TryGetValue(ColumnName(USER_ACCESS_TOKEN_KEY), user_token_value) && !user_token_value.IsNull()) {
 		result.user_access_token = user_token_value.GetValue<string>();
 		if (result.user_access_token.empty()) {
 			throw InvalidInputException("Feishu secret %s contains empty USER_ACCESS_TOKEN", description);
