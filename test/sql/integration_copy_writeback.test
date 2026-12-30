@@ -91,7 +91,7 @@ query I
 SELECT count(*) FROM read_feishu_bitable(
     '${FEISHU_WRITE_TEST_APP_TOKEN}',
     table_id => '${FEISHU_WRITE_TEST_TABLE_ID}'
-);
+) WHERE name LIKE '${FEISHU_WRITE_TEST_PREFIX}%';
 ----
 300
 
@@ -146,7 +146,7 @@ query I
 SELECT count(*) FROM read_feishu_bitable(
     '${FEISHU_WRITE_TEST_APP_TOKEN}',
     table_id => '${FEISHU_WRITE_TEST_TABLE_ID}'
-);
+) WHERE name LIKE '${FEISHU_WRITE_TEST_PREFIX}%';
 ----
 300
 
