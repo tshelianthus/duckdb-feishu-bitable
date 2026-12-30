@@ -19,7 +19,7 @@ extension:
 
 repo:
   github: tshelianthus/duckdb-feishu-bitable
-  ref: 82dc8a8081fd19e457b3c6d9462a6f8a45f251b2
+  ref: 71811bba224a274aac34123ecc4fb259d39e6681
 
 docs:
   hello_world: |
